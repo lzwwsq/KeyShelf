@@ -111,6 +111,3 @@ partial class Shelf
         return () => input.Visibility == Visibility.Visible ? input.Text.Trim() : selected;
     }
 }
-
-
-

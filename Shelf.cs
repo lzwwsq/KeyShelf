@@ -47,15 +47,20 @@ partial class Shelf : Window
             dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
             var w = new Shelf(); var e = new Entry("DeepSeek", "开发", "dummy-only-128912", "", true);
             if (Endpoint(e with { Url = "https://invalid.example" }) != null || Result(401, "", true) != "认证失败" || !Result(200, "{\"balance_infos\":[{\"currency\":\"CNY\",\"total_balance\":\"1.00\"}]}", true).Contains("1.00")) return 6;
-            w.Show(); w.Edit(null); w.Edit(e); w.Save(new() { e }); w.UpdateLayout(); if (Read().Single() != e || System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(file)).Contains(e.Key)) return 2;
+            if (!w.TestBalance(e)) return 18; w.Show(); SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(w.Dispatcher)); if (!w.TestCopy()) return 19; if (!w.TestRefresh(e)) return 22; w.Edit(null); w.Edit(e); w.Save(new() { e }); w.UpdateLayout(); if (Read().Single() != e || System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(file)).Contains(e.Key)) return 2;
             w.Save(new() { e with { Name = "修改" } }); if (Read().Single().Name != "修改") return 3;
+            foreach (int width in new[] { 850, 900, 1090, 1380, 1800 })
+            {
+                w.Width = width; w.Height = width == 850 ? 460 : 720; w.Notice("剪贴板被占用，未复制", true); w.UpdateLayout();
+                if (w.status.TranslatePoint(new Point(w.status.ActualWidth, 0), w).X >= w.heading.TranslatePoint(new Point(), w).X) return 21;
+            }
             var original = w.Content; w.Width = 900; w.Height = 530;
             w.entries = Enumerable.Range(0, 24).Select(i => e with { Name = "测试" + i, Key = "dummy" + i }).ToList();
             w.Draw(); w.UpdateLayout();
             var sv = (ScrollViewer)w.pages.Children[w.pages.Children.Count - 1]; sv.ScrollToVerticalOffset(200); w.UpdateLayout();
             w.Draw(); w.UpdateLayout(); var updated = (ScrollViewer)w.pages.Children[w.pages.Children.Count - 1];
             if (updated.VerticalOffset < 195 || original != w.Content) return 8;
-            for (int i = 0; i < 4; i++) { w.group = i % 2 == 0 ? "DeepSeek" : null; w.Draw(); w.UpdateLayout(); }
+            for (int i = 0; i < 4; i++) { w.group = i % 2 == 0 ? "DeepSeek" : null; w.Draw(); w.UpdateLayout(); if (w.pages.Children.Count != 1) return 20; }
             var frame = new DispatcherFrame(); var delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(550) };
             delay.Tick += (_, _) => { delay.Stop(); frame.Continue = false; }; delay.Start(); Dispatcher.PushFrame(frame);
             if (w.pages.Children.Count != 1) return 9;
@@ -80,33 +85,16 @@ partial class Shelf : Window
     TextBlock status = T("", 13, Green);
     Shelf()
     {
-        Dark(this); Title = "密钥架   ·   KeyShelf"; Width = Math.Min(1380, SystemParameters.WorkArea.Width); Height = Math.Min(810, SystemParameters.WorkArea.Height); MinWidth = 850; MinHeight = 460; WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = B("#091120"); FontFamily = new FontFamily("Microsoft YaHei UI"); UseLayoutRounding = true;
+        Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/MistKey-Clear.ico")); Dark(this); Title = "密钥架   ·   KeyShelf"; Width = Math.Min(1380, SystemParameters.WorkArea.Width); Height = Math.Min(810, SystemParameters.WorkArea.Height); MinWidth = 850; MinHeight = 460; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Background = B("#091120"); FontFamily = new FontFamily("Microsoft YaHei UI"); UseLayoutRounding = true; InitBalances();
         Draw();
     }
     bool Save(List<Entry> list, string switchTo = null)
     {
         try { Write(list); } catch { MessageBox.Show("保存失败，请检查磁盘空间与权限。"); return false; }
-        entries = list; if (group != null && switchTo != null) group = switchTo; if (!list.Any(e => e.Platform == group)) group = null; Draw(); return true;
+        entries = list; if (group != null && switchTo != null) group = switchTo; if (!list.Any(e => e.Platform == group)) group = null; Draw(); SyncBalances(); return true;
     }
-    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
-    uint sequence;
-    DispatcherTimer timer;
-    void ClearCopy()
-    {
-        timer?.Stop(); try { if (sequence != 0 && sequence == GetClipboardSequenceNumber()) Clipboard.Clear(); } catch { }
-        sequence = 0; status.Text = "";
-    }
-    void Copy(string s)
-    {
-        try
-        {
-            Clipboard.SetText(s); sequence = GetClipboardSequenceNumber(); status.Text = "已复制，30 秒后清除"; timer?.Stop();
-            timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) }; timer.Tick += (_, _) => ClearCopy(); timer.Start();
-        }
-        catch { status.Text = "剪贴板忙，请重试"; }
-    }
-    protected override void OnClosed(EventArgs e) { ClearCopy(); base.OnClosed(e); }
+    protected override void OnClosed(EventArgs e) { StopBalances(); ClearCopy(); base.OnClosed(e); }
     readonly ImageBrush wall = new(sky.Value) { Stretch = Stretch.Fill };
     readonly Border headingReserve = new(); readonly Grid pages = new() { ClipToBounds = true };
     readonly TextBlock heading = T("", 25, Ink, true);
@@ -130,15 +118,22 @@ partial class Shelf : Window
         var side = new DockPanel { Width = 198 };
         Dock(root, Glass(side), System.Windows.Controls.Dock.Left);
         var foot = T("本地加密", 12, Muted); foot.Margin = new Thickness(22, 22, 0, 26); Dock(side, foot, System.Windows.Controls.Dock.Bottom);
+        status = T("", 13, Green, true); status.TextAlignment = TextAlignment.Center; status.TextWrapping = TextWrapping.Wrap;
+        var notice = new Border { Height = 48, Padding = new Thickness(6, 0, 6, 0), Child = status };
+        Dock(side, notice, System.Windows.Controls.Dock.Bottom);
+        var settings = Btn("", Settings, "#252E3C"); settings.Margin = new Thickness(12, 0, 12, 0);
+        var settingsRow = new DockPanel { Width = 144 }; Dock(settingsRow, indicator, System.Windows.Controls.Dock.Right); settingsRow.Children.Add(T("设置", 14, Ink, true)); settings.Content = settingsRow;
+        Dock(side, settings, System.Windows.Controls.Dock.Bottom);
         menu = new StackPanel { Margin = new Thickness(16, 30, 10, 0) };
         navScroll = new ScrollViewer { Content = menu, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; side.Children.Add(navScroll);
         var main = new DockPanel { Margin = new Thickness(32, 17, 6, 0) }; root.Children.Add(main);
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 16) }; Dock(main, head, System.Windows.Controls.Dock.Top);
         Dock(head, headingReserve, System.Windows.Controls.Dock.Right); Dock(head, Btn("＋  新增密钥", () => Edit(null), "#245181", "#FFFFFF"), System.Windows.Controls.Dock.Right);
-        status = T("", 13, Green); Dock(head, status, System.Windows.Controls.Dock.Right); head.Children.Add(heading); main.Children.Add(pages);
+        heading.Margin = new Thickness(0, 0, 18, 0); head.Children.Add(heading); main.Children.Add(pages);
     }
     void Draw()
     {
+        lines.Clear();
         if (Content == null) Shell();
         var navOffset = navScroll.VerticalOffset; menu.Children.Clear();
         menu.Children.Add(T("  KeyShelf", 21, Ink, true)); Gap(menu, 40);
@@ -162,12 +157,9 @@ partial class Shelf : Window
         previous = group;
         void Present(FrameworkElement next)
         {
-            if (prior == null || !Motion || !IsLoaded) { pages.Children.Clear(); pages.Children.Add(next); return; }
-            prior.IsHitTestVisible = false; pages.Children.Add(next);
-            var fade = new DoubleAnimation(prior.Opacity, 0, TimeSpan.FromMilliseconds(215)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
-            fade.Completed += (_, _) => pages.Children.Remove(prior);
-            prior.BeginAnimation(OpacityProperty, fade);
-            next.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(215)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } });
+            pages.Children.Clear(); pages.Children.Add(next);
+            if (Motion && IsLoaded && prior != null)
+                next.BeginAnimation(OpacityProperty, Ease(.76, 1, 175));
         }
         if (entries.Count == 0)
         {
@@ -197,9 +189,14 @@ partial class Shelf : Window
                 var keyline = T("••••  ••••  " + (e.Key.Length > 10 ? e.Key[^4..] : "••••"), 13, "#DCDDDF"); meta.Children.Add(keyline);
                 if (!string.IsNullOrWhiteSpace(e.Note)) { Gap(meta, 4); meta.Children.Add(T(e.Note, 12, Muted)); meta.ToolTip = e.Note; }
                 var actions = Row(); actions.VerticalAlignment = VerticalAlignment.Center;
-                if (Endpoint(e) != null) { Button check = null; check = Btn(e.Platform.ToLowerInvariant() == "deepseek" ? "余额" : "检测", () => Check(e, keyline, check), "Transparent", Muted); actions.Children.Add(check); }
-                if (e.Url != "") actions.Children.Add(Btn("复制地址", () => Copy(e.Url), "Transparent", Muted));
-                actions.Children.Add(Btn("复制 Key", () => Copy(e.Key), "#19FFFFFF", Ink));
+                if (SupportsBalance(e))
+                {
+                    var line = T("", 13, Green, true); lines[e.Key] = line; Gap(meta, 4); meta.Children.Add(line); ShowAmount(e.Key);
+                    actions.Children.Add(Btn("刷新", () => _ = RefreshOne(e), "Transparent", Muted));
+                }
+                else if (Endpoint(e) != null) { Button check = null; check = Btn(e.Platform.ToLowerInvariant() == "deepseek" ? "余额" : "检测", () => Check(e, keyline, check), "Transparent", Muted); actions.Children.Add(check); }
+                if (e.Url != "") actions.Children.Add(Btn("复制地址", () => _ = Copy(e.Url, "地址"), "Transparent", Muted));
+                actions.Children.Add(Btn("复制 Key", () => _ = Copy(e.Key, "密钥"), "#19FFFFFF", Ink));
                 Button Icon(string code, string tip, Action act, string color) { var b = Btn("", act, "Transparent"); b.Content = new TextBlock { Text = code, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 15, Foreground = B(color) }; b.ToolTip = tip; return b; }
                 actions.Children.Add(Icon(e.Pin ? "\uE735" : "\uE734", e.Pin ? "取消置顶" : "置顶", () => Save(entries.Select(x => ReferenceEquals(x, e) ? x with { Pin = !x.Pin } : x).ToList()), e.Pin ? "#F4C784" : Muted));
                 actions.Children.Add(Icon("\uE70F", "编辑", () => Edit(e), Muted));
@@ -211,7 +208,7 @@ partial class Shelf : Window
     {
         var form = new StackPanel { Margin = new Thickness(26) };
         var dlg = new Window { Owner = this, Title = old == null ? "新增密钥" : "编辑密钥", WindowStartupLocation = WindowStartupLocation.CenterOwner, Width = 440, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, FontFamily = FontFamily, Background = B("#1D1F23"), Content = new ScrollViewer { Background = B("#1D1F23"), Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, MaxHeight = SystemParameters.WorkArea.Height - 40 };
-        Dark(dlg); Reveal(form); form.Children.Add(T(dlg.Title, 22, Ink, true));
+        dlg.Icon = Icon; Dark(dlg); Reveal(form); form.Children.Add(T(dlg.Title, 22, Ink, true));
         void Field(string label, Control c) { Gap(form, 15); form.Children.Add(T(label, 14, "#E9EDF6", true)); Gap(form, 5); DarkInput(c); form.Children.Add(c); }
         var platform = ProviderPicker(dlg, form, old?.Platform ?? group ?? "");
         var name = new TextBox { Text = old?.Name ?? "" }; Field("名称 / 用途", name);
@@ -231,10 +228,3 @@ partial class Shelf : Window
         dlg.ShowDialog();
     }
 }
-
-
-
-
-
-
-

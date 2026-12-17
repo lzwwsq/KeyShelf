@@ -101,7 +101,7 @@ partial class Shelf
         string ep = e.Platform.ToLowerInvariant() switch { "deepseek" => "https://api.deepseek.com/user/balance", "openai" => "https://api.openai.com/v1/models", _ => null };
         if (ep == null) return null;
         var host = new Uri(ep).GetLeftPart(UriPartial.Authority); var url = e.Url.TrimEnd('/');
-        return url == "" || url == host || url == host + "/v1" ? ep : null;
+        return url == "" || url == host || url == host + "/v1" || (ep.EndsWith("/user/balance") && (url == host + "/anthropic" || url == host + "/beta")) ? ep : null;
     }
     static string Result(int code, string body, bool balance)
     {
@@ -115,16 +115,17 @@ partial class Shelf
         var ep = Endpoint(e); if (ep == null || !b.IsEnabled) return;
         if (MessageBox.Show(this, "将把这把密钥发送至 " + new Uri(ep).Host + " 进行查询，是否继续？", "仅本次查询", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
         b.IsEnabled = false; line.Text = "正在查询…";
-        try
-        {
-            using var req = new HttpRequestMessage(HttpMethod.Get, ep); req.Headers.Authorization = new("Bearer", e.Key);
-            using var res = await http.SendAsync(req); line.Text = Result((int)res.StatusCode, await res.Content.ReadAsStringAsync(), ep.EndsWith("balance"));
-        }
+        try { line.Text = await QueryOfficial(e, CancellationToken.None); }
         catch { line.Text = "查询失败，请检查网络或响应格式"; }
         finally { b.IsEnabled = true; }
+    }
+    static async Task<string> QueryOfficial(Entry e, CancellationToken token)
+    {
+        var ep = Endpoint(e) ?? throw new InvalidOperationException();
+        using var req = new HttpRequestMessage(HttpMethod.Get, ep); req.Headers.Authorization = new("Bearer", e.Key);
+        using var res = await http.SendAsync(req, token);
+        return Result((int)res.StatusCode, await res.Content.ReadAsStringAsync(token), ep.EndsWith("balance"));
     }
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int len);
     static void Dark(Window w) { w.SourceInitialized += (_, _) => { int on = 1; DwmSetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(w).Handle, 20, ref on, 4); }; }
 }
-
-

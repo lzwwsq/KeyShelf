@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-<PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF><ImplicitUsings>enable</ImplicitUsings><AssemblyName>KeyShelf</AssemblyName><RestoreSources>$(MSBuildProjectDirectory)</RestoreSources></PropertyGroup>
-<ItemGroup><Resource Include="wallpaper.png" Condition="Exists('wallpaper.png')"/><Resource Include="icons/*.png"/><None Update="LICENSE-icons.txt" CopyToOutputDirectory="PreserveNewest"/></ItemGroup></Project>
+<PropertyGroup><ApplicationIcon>MistKey-Clear.ico</ApplicationIcon><OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF><ImplicitUsings>enable</ImplicitUsings><AssemblyName>KeyShelf</AssemblyName><RestoreSources>$(MSBuildProjectDirectory)</RestoreSources></PropertyGroup>
+<ItemGroup><Resource Include="MistKey-Clear.ico"/><Resource Include="wallpaper.png" Condition="Exists('wallpaper.png')"/><Resource Include="icons/*.png"/><None Update="LICENSE-icons.txt" CopyToOutputDirectory="PreserveNewest"/></ItemGroup></Project>
 
 
