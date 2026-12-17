@@ -1,0 +1,13 @@
+bin/
+obj/
+.vs/
+*.user
+*.bin
+*.db*
+*.sqlite*
+*.log
+*.pfx
+.env*
+wallpaper.png
+form.png
+sample.png
